@@ -1,0 +1,26 @@
+textarea::-webkit-scrollbar {
+    width: 8px;
+}
+
+textarea::-webkit-scrollbar-track {
+    background: #1a1a2e;
+}
+
+textarea::-webkit-scrollbar-thumb {
+    background: #374151;
+    border-radius: 4px;
+}
+
+textarea::-webkit-scrollbar-thumb:hover {
+    background: #4b5563;
+}
+
+button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.category-card:hover {
+    border-color: #4ade80;
+    transition: border-color 0.2s;
+}

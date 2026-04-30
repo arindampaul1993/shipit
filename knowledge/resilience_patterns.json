@@ -1,0 +1,68 @@
+[
+  {
+    "id": "RES-001",
+    "category": "resilience",
+    "pattern_name": "Exponential Backoff with Jitter",
+    "description": "Retries API calls with exponentially increasing delays plus random jitter to avoid thundering herd.",
+    "why_it_matters": "Without backoff, retries hammer the API during outages, making recovery slower and potentially causing cascading failures.",
+    "detection_signals": ["tenacity", "@retry", "backoff.expo", "wait_exponential", "2 ** attempt", "sleep(", "jitter"],
+    "good_example": "from tenacity import retry, stop_after_attempt, wait_exponential\n\n@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, max=10))\nasync def call_llm(prompt):\n    return await client.messages.create(\n        model=\"claude-haiku-4-5-20251001\",\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )",
+    "bad_example": "for i in range(10):\n    try:\n        response = client.messages.create(...)\n        break\n    except:\n        time.sleep(1)  # Fixed delay, no backoff",
+    "fix_suggestion": "Replace fixed-delay retry with exponential backoff. Use `tenacity` for clean implementation or implement manually: `delay = min(base * 2**attempt + random.uniform(0, 1), max_delay)`."
+  },
+  {
+    "id": "RES-002",
+    "category": "resilience",
+    "pattern_name": "Circuit Breaker",
+    "description": "State machine that stops calling a failing service after repeated failures, allowing it time to recover before retrying.",
+    "why_it_matters": "Without a circuit breaker, your app keeps sending requests to a dead service, wasting resources and increasing latency for users.",
+    "detection_signals": ["circuit_breaker", "CircuitBreaker", "pybreaker", "OPEN", "CLOSED", "HALF_OPEN", "failure_threshold", "recovery_timeout"],
+    "good_example": "class CircuitBreaker:\n    def __init__(self, failure_threshold=5, recovery_timeout=30):\n        self.state = 'closed'\n        self.failures = 0\n        self.threshold = failure_threshold\n        self.recovery_timeout = recovery_timeout\n        self.last_failure = None\n\n    def call(self, fn, *args):\n        if self.state == 'open':\n            if time.time() - self.last_failure > self.recovery_timeout:\n                self.state = 'half_open'\n            else:\n                raise CircuitOpenError()\n        try:\n            result = fn(*args)\n            self._on_success()\n            return result\n        except Exception as e:\n            self._on_failure()\n            raise",
+    "bad_example": "# No circuit breaker — keeps retrying indefinitely\nwhile True:\n    try:\n        response = call_api(prompt)\n        break\n    except:\n        time.sleep(5)",
+    "fix_suggestion": "Implement a circuit breaker with three states: CLOSED (normal), OPEN (reject immediately), HALF_OPEN (allow one test request). Trip after N consecutive failures, recover after a timeout period."
+  },
+  {
+    "id": "RES-003",
+    "category": "resilience",
+    "pattern_name": "Graceful Degradation",
+    "description": "Falls back to a reduced-functionality response when the primary service is unavailable.",
+    "why_it_matters": "Users prefer a partial answer over an error page. Degradation keeps the system useful even during outages.",
+    "detection_signals": ["fallback", "default_response", "cached_response", "degraded", "except", "return"],
+    "good_example": "async def get_answer(query):\n    try:\n        response = await call_llm(query)\n        return {\"answer\": response, \"source\": \"live\"}\n    except (APIError, CircuitOpenError):\n        cached = cache.get(query)\n        if cached:\n            return {\"answer\": cached, \"source\": \"cache\", \"stale\": True}\n        return {\"answer\": \"Service temporarily unavailable. Please try again.\", \"source\": \"fallback\"}",
+    "bad_example": "def get_answer(query):\n    response = client.messages.create(...)  # Crashes if API is down\n    return response.content[0].text",
+    "fix_suggestion": "Wrap API calls in try/except and provide fallback responses: cached results, static defaults, or reduced-functionality answers. Always indicate to the user when they're seeing degraded results."
+  },
+  {
+    "id": "RES-004",
+    "category": "resilience",
+    "pattern_name": "Timeout Configuration",
+    "description": "Sets explicit timeouts on API calls to prevent indefinite blocking.",
+    "why_it_matters": "Without timeouts, a slow or hung API call blocks your entire request pipeline. Users see infinite loading spinners.",
+    "detection_signals": ["timeout=", "timeout_seconds", "httpx.Timeout", "asyncio.wait_for", "signal.alarm"],
+    "good_example": "client = anthropic.Anthropic(\n    timeout=httpx.Timeout(30.0, connect=5.0)\n)\n\n# Or with asyncio\nasync def call_with_timeout(prompt, timeout=15):\n    return await asyncio.wait_for(\n        client.messages.create(...),\n        timeout=timeout\n    )",
+    "bad_example": "# No timeout — can block forever\nresponse = client.messages.create(\n    model=\"claude-sonnet-4-20250514\",\n    messages=[{\"role\": \"user\", \"content\": very_long_prompt}]\n)",
+    "fix_suggestion": "Set explicit timeouts on all external API calls. Use `httpx.Timeout` for the Anthropic client or `asyncio.wait_for` for async calls. Set both connect and read timeouts."
+  },
+  {
+    "id": "RES-005",
+    "category": "resilience",
+    "pattern_name": "Non-Retryable Error Detection",
+    "description": "Identifies errors that should not be retried (auth failures, invalid input) vs transient errors that should.",
+    "why_it_matters": "Retrying a 401 or 400 wastes time and budget. Only transient errors (429, 503, timeouts) benefit from retries.",
+    "detection_signals": ["AuthenticationError", "InvalidRequestError", "retryable", "status_code", "429", "503", "RateLimitError"],
+    "good_example": "RETRYABLE_ERRORS = (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError)\n\n@retry(retry=retry_if_exception_type(RETRYABLE_ERRORS))\ndef call_api(prompt):\n    return client.messages.create(...)",
+    "bad_example": "# Retries everything including auth errors\n@retry(stop=stop_after_attempt(5))\ndef call_api(prompt):\n    try:\n        return client.messages.create(...)\n    except Exception:\n        raise  # Retries 401s, 400s — wasteful",
+    "fix_suggestion": "Classify errors as retryable (rate limits, timeouts, 5xx) vs non-retryable (auth errors, invalid requests, 4xx). Only retry transient failures."
+  },
+  {
+    "id": "RES-006",
+    "category": "resilience",
+    "pattern_name": "Retry Budget",
+    "description": "Limits total retries within a time window to prevent retry storms across concurrent requests.",
+    "why_it_matters": "If 100 concurrent requests all retry 3 times, you send 300 requests to an already-struggling service. Retry budgets cap the total retry rate.",
+    "detection_signals": ["retry_budget", "max_retries_per_minute", "retry_count", "global_retry", "window"],
+    "good_example": "class RetryBudget:\n    def __init__(self, max_retries_per_minute=20):\n        self.budget = max_retries_per_minute\n        self.retries = []\n\n    def can_retry(self):\n        now = time.time()\n        self.retries = [t for t in self.retries if now - t < 60]\n        return len(self.retries) < self.budget\n\n    def record_retry(self):\n        self.retries.append(time.time())",
+    "bad_example": "# No global retry limit — every request retries independently\n@retry(stop=stop_after_attempt(5))\ndef call_api(prompt):\n    return client.messages.create(...)",
+    "fix_suggestion": "Implement a shared retry budget that tracks retries across all concurrent requests. When the budget is exhausted, fail fast instead of retrying."
+  }
+]

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "COST-001",
+    "category": "cost_control",
+    "pattern_name": "Token Budget Limits",
+    "description": "Enforces maximum token consumption per request and per time period to prevent runaway costs.",
+    "why_it_matters": "A single agent loop or recursive prompt can consume thousands of dollars in minutes without budget enforcement.",
+    "detection_signals": ["budget", "max_tokens", "token_limit", "cost_limit", "quota", "threshold", "budget_exceeded"],
+    "good_example": "class TokenBudget:\n    def __init__(self, per_request=8000, daily=500000):\n        self.per_request = per_request\n        self.daily = daily\n        self.used_today = 0\n\n    def check(self, estimated_tokens):\n        if estimated_tokens > self.per_request:\n            raise BudgetExceededError(f\"Request would use {estimated_tokens} tokens (limit: {self.per_request})\")\n        if self.used_today + estimated_tokens > self.daily:\n            raise BudgetExceededError(\"Daily token budget exhausted\")\n\n    def record(self, actual_tokens):\n        self.used_today += actual_tokens",
+    "bad_example": "# No budget — unlimited token consumption\ndef call_llm(prompt):\n    return client.messages.create(\n        model=\"claude-sonnet-4-20250514\",\n        max_tokens=4096,\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )",
+    "fix_suggestion": "Implement per-request and daily token budgets. Estimate token usage before calling (rough: 4 chars ≈ 1 token). Track actual usage from response.usage. Reject requests that would exceed limits."
+  },
+  {
+    "id": "COST-002",
+    "category": "cost_control",
+    "pattern_name": "Response Caching",
+    "description": "Caches LLM responses to avoid paying for identical requests multiple times.",
+    "why_it_matters": "Many queries repeat (FAQ-like patterns). Caching identical requests saves 100% of the token cost on cache hits.",
+    "detection_signals": ["cache", "lru_cache", "functools.cache", "redis", "memoize", "cached", "cache_key", "ttl"],
+    "good_example": "import hashlib\nfrom collections import OrderedDict\n\nclass LLMCache:\n    def __init__(self, max_size=200, ttl=3600):\n        self.store = OrderedDict()\n        self.max_size = max_size\n        self.ttl = ttl\n\n    def get(self, prompt):\n        key = hashlib.sha256(prompt.encode()).hexdigest()[:16]\n        if key in self.store:\n            entry = self.store[key]\n            if time.time() - entry['ts'] < self.ttl:\n                self.store.move_to_end(key)\n                return entry['response']\n            del self.store[key]\n        return None\n\n    def set(self, prompt, response):\n        key = hashlib.sha256(prompt.encode()).hexdigest()[:16]\n        self.store[key] = {'response': response, 'ts': time.time()}\n        if len(self.store) > self.max_size:\n            self.store.popitem(last=False)",
+    "bad_example": "# Every identical question costs full price again\ndef ask(question):\n    return client.messages.create(\n        messages=[{\"role\": \"user\", \"content\": question}]\n    ).content[0].text",
+    "fix_suggestion": "Cache LLM responses keyed on prompt hash. Use LRU eviction and TTL expiry. Even a small in-memory cache (100-500 entries) dramatically reduces costs for FAQ-like traffic patterns."
+  },
+  {
+    "id": "COST-003",
+    "category": "cost_control",
+    "pattern_name": "Model Routing / Selection",
+    "description": "Routes requests to cheaper/faster models when high capability isn't needed.",
+    "why_it_matters": "Using Opus for simple classification wastes 30x the cost vs Haiku. Smart routing matches model capability to task complexity.",
+    "detection_signals": ["model", "haiku", "sonnet", "opus", "route", "select_model", "model_selection", "if.*model"],
+    "good_example": "def select_model(task_type, input_length):\n    if task_type == 'classification' or input_length < 100:\n        return 'claude-haiku-4-5-20251001'\n    elif task_type == 'analysis' or input_length > 2000:\n        return 'claude-sonnet-4-20250514'\n    else:\n        return 'claude-haiku-4-5-20251001'\n\ndef call_llm(prompt, task_type='general'):\n    model = select_model(task_type, len(prompt))\n    return client.messages.create(model=model, ...)",
+    "bad_example": "# Always uses the most expensive model\ndef call_llm(prompt):\n    return client.messages.create(\n        model=\"claude-sonnet-4-20250514\",  # $3/$15 per MTok\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )",
+    "fix_suggestion": "Route simple tasks (classification, extraction, short responses) to Haiku ($0.25/$1.25 per MTok). Reserve Sonnet/Opus for complex reasoning, long-form generation, or high-stakes decisions."
+  },
+  {
+    "id": "COST-004",
+    "category": "cost_control",
+    "pattern_name": "Loop Detection",
+    "description": "Detects and halts infinite loops in agent/chain workflows that would consume unlimited tokens.",
+    "why_it_matters": "Agent loops are the #1 cause of cost explosions. An agent stuck in a retry-tool-retry cycle can burn through budgets in minutes.",
+    "detection_signals": ["max_iterations", "max_steps", "loop_count", "depth", "MAX_LOOPS", "iteration_limit", "break"],
+    "good_example": "MAX_AGENT_STEPS = 10\n\ndef run_agent(query):\n    steps = 0\n    while steps < MAX_AGENT_STEPS:\n        response = call_llm(build_prompt(query, history))\n        if response.stop_reason == 'end_turn':\n            return extract_answer(response)\n        # Process tool calls\n        steps += 1\n    raise MaxStepsExceededError(f\"Agent exceeded {MAX_AGENT_STEPS} steps\")",
+    "bad_example": "# No iteration limit — agent can loop forever\ndef run_agent(query):\n    while True:\n        response = call_llm(build_prompt(query, history))\n        if done(response):\n            return response\n        # What if it never returns done?",
+    "fix_suggestion": "Set explicit maximum iteration/step limits on all loops that call LLMs. For agents, 10-20 steps is typical. Log when limits are hit. Consider exponential cost tracking (alert if step N costs more than steps 1..N-1 combined)."
+  },
+  {
+    "id": "COST-005",
+    "category": "cost_control",
+    "pattern_name": "Max Tokens Configuration",
+    "description": "Sets appropriate max_tokens limits on API calls to prevent unnecessarily long (expensive) responses.",
+    "why_it_matters": "Without max_tokens, the model may generate 4096+ tokens when 200 would suffice. You pay for every output token.",
+    "detection_signals": ["max_tokens", "max_output", "token_limit"],
+    "good_example": "def call_llm(prompt, task_type='general'):\n    max_tokens_map = {\n        'classification': 50,\n        'extraction': 200,\n        'summary': 500,\n        'analysis': 1500,\n        'general': 1024,\n    }\n    return client.messages.create(\n        model=\"claude-haiku-4-5-20251001\",\n        max_tokens=max_tokens_map.get(task_type, 1024),\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )",
+    "bad_example": "# Always allows maximum output — wastes tokens on simple tasks\ndef call_llm(prompt):\n    return client.messages.create(\n        model=\"claude-sonnet-4-20250514\",\n        max_tokens=4096,  # Classification doesn't need 4096 tokens\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )",
+    "fix_suggestion": "Set max_tokens appropriate to the task. Classification: 50-100. Extraction: 200-500. Summaries: 500-1000. Only use 4096 for long-form generation. This directly reduces output token costs."
+  },
+  {
+    "id": "COST-006",
+    "category": "cost_control",
+    "pattern_name": "Batch Processing",
+    "description": "Groups multiple small requests into batched API calls to reduce overhead and enable bulk pricing.",
+    "why_it_matters": "Many small requests have per-call overhead (network, cold start). Batching reduces total cost and latency.",
+    "detection_signals": ["batch", "bulk", "batch_size", "chunk", "gather", "asyncio.gather", "concurrent"],
+    "good_example": "import asyncio\n\nasync def batch_process(items, batch_size=5):\n    results = []\n    for i in range(0, len(items), batch_size):\n        batch = items[i:i + batch_size]\n        tasks = [call_llm(item) for item in batch]\n        batch_results = await asyncio.gather(*tasks)\n        results.extend(batch_results)\n    return results",
+    "bad_example": "# Sequential processing — slow and no batching benefits\ndef process_all(items):\n    results = []\n    for item in items:\n        results.append(call_llm(item))\n    return results",
+    "fix_suggestion": "For multiple independent LLM calls, use asyncio.gather or concurrent.futures to batch them. Process in groups (5-10 concurrent) to balance throughput vs rate limits. Consider the Anthropic Batches API for non-time-sensitive workloads."
+  }
+]

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "OBS-001",
+    "category": "observability",
+    "pattern_name": "Structured Logging",
+    "description": "Emits machine-parseable log events (JSON) with consistent fields instead of unstructured print statements.",
+    "why_it_matters": "Structured logs are searchable, filterable, and alertable. Print statements disappear into noise at scale.",
+    "detection_signals": ["logging", "structlog", "loguru", "logger", "json.dumps", "log_event", "getLogger", "info(", "warning(", "error("],
+    "good_example": "import logging\nimport json\n\nlogger = logging.getLogger(__name__)\n\ndef log_llm_call(request_id, model, tokens_in, tokens_out, latency_ms, status):\n    logger.info(json.dumps({\n        \"event\": \"llm_call\",\n        \"request_id\": request_id,\n        \"model\": model,\n        \"tokens_in\": tokens_in,\n        \"tokens_out\": tokens_out,\n        \"latency_ms\": latency_ms,\n        \"status\": status\n    }))",
+    "bad_example": "# Unstructured print — can't search or alert on this\nprint(f\"Called API, got {len(response)} chars back\")",
+    "fix_suggestion": "Replace print() with structured logging (Python's `logging` module, `structlog`, or `loguru`). Include consistent fields: request_id, model, token counts, latency, status. Emit as JSON for log aggregation tools."
+  },
+  {
+    "id": "OBS-002",
+    "category": "observability",
+    "pattern_name": "Token Usage Tracking",
+    "description": "Records input and output token counts from every LLM call for cost monitoring.",
+    "why_it_matters": "Without token tracking, costs are invisible until the invoice arrives. A single runaway loop can blow through a monthly budget.",
+    "detection_signals": ["usage", "input_tokens", "output_tokens", "token_count", "response.usage", "cost", "total_tokens"],
+    "good_example": "def call_llm(prompt):\n    response = client.messages.create(\n        model=\"claude-haiku-4-5-20251001\",\n        messages=[{\"role\": \"user\", \"content\": prompt}],\n        max_tokens=1024\n    )\n    tokens_in = response.usage.input_tokens\n    tokens_out = response.usage.output_tokens\n    cost = (tokens_in * 0.25 + tokens_out * 1.25) / 1_000_000\n    metrics.record_tokens(tokens_in, tokens_out, cost)\n    return response",
+    "bad_example": "# Ignores usage data entirely\ndef call_llm(prompt):\n    response = client.messages.create(...)\n    return response.content[0].text",
+    "fix_suggestion": "Access `response.usage.input_tokens` and `response.usage.output_tokens` after every LLM call. Calculate cost using model-specific pricing. Aggregate for monitoring and alerting."
+  },
+  {
+    "id": "OBS-003",
+    "category": "observability",
+    "pattern_name": "Latency Measurement",
+    "description": "Measures wall-clock time for LLM API calls to track performance and detect degradation.",
+    "why_it_matters": "LLM latency varies wildly (1s to 30s+). Without measurement, you can't set SLOs, detect slowdowns, or optimize.",
+    "detection_signals": ["time.time()", "time.perf_counter()", "perf_counter", "latency", "duration", "elapsed", "timer", "stopwatch"],
+    "good_example": "import time\n\ndef call_llm_timed(prompt):\n    start = time.perf_counter()\n    response = client.messages.create(\n        model=\"claude-haiku-4-5-20251001\",\n        messages=[{\"role\": \"user\", \"content\": prompt}]\n    )\n    latency_ms = (time.perf_counter() - start) * 1000\n    metrics.record_latency(latency_ms)\n    if latency_ms > 10000:\n        logger.warning(f\"Slow LLM call: {latency_ms:.0f}ms\")\n    return response",
+    "bad_example": "# No timing — can't tell if calls take 1s or 30s\ndef call_llm(prompt):\n    return client.messages.create(...)",
+    "fix_suggestion": "Wrap LLM calls with `time.perf_counter()` before and after. Record latency in milliseconds. Set thresholds for slow-query warnings. Track percentiles (p50, p90, p99) over time."
+  },
+  {
+    "id": "OBS-004",
+    "category": "observability",
+    "pattern_name": "Request/Response Logging",
+    "description": "Captures the full request (prompt) and response for debugging and audit trails.",
+    "why_it_matters": "When an LLM produces a bad response, you need to see what prompt generated it. Without request logging, debugging is guesswork.",
+    "detection_signals": ["log_request", "log_response", "prompt_log", "audit", "trace", "capture", "record_request"],
+    "good_example": "def call_with_logging(prompt, request_id):\n    logger.info(json.dumps({\n        \"event\": \"llm_request\",\n        \"request_id\": request_id,\n        \"prompt_length\": len(prompt),\n        \"prompt_preview\": prompt[:200]\n    }))\n    response = client.messages.create(...)\n    logger.info(json.dumps({\n        \"event\": \"llm_response\",\n        \"request_id\": request_id,\n        \"response_length\": len(response.content[0].text),\n        \"stop_reason\": response.stop_reason\n    }))\n    return response",
+    "bad_example": "# No record of what was sent or received\nreturn client.messages.create(...).content[0].text",
+    "fix_suggestion": "Log prompts (or previews) and response metadata with a shared request_id for correlation. Avoid logging full responses in production (cost/privacy) — log length, stop_reason, and preview instead."
+  },
+  {
+    "id": "OBS-005",
+    "category": "observability",
+    "pattern_name": "Error Categorization",
+    "description": "Classifies errors by type (rate_limit, timeout, auth, parse_error) for targeted alerting and debugging.",
+    "why_it_matters": "A spike in rate_limit errors needs different action than auth failures. Generic 'error count' metrics hide root causes.",
+    "detection_signals": ["RateLimitError", "APIConnectionError", "AuthenticationError", "error_type", "error_category", "except anthropic"],
+    "good_example": "def call_with_error_tracking(prompt):\n    try:\n        return client.messages.create(...)\n    except anthropic.RateLimitError:\n        metrics.increment('errors', tags={'type': 'rate_limit'})\n        raise\n    except anthropic.APIConnectionError:\n        metrics.increment('errors', tags={'type': 'connection'})\n        raise\n    except anthropic.BadRequestError as e:\n        metrics.increment('errors', tags={'type': 'bad_request'})\n        raise\n    except Exception as e:\n        metrics.increment('errors', tags={'type': 'unknown'})\n        raise",
+    "bad_example": "try:\n    response = client.messages.create(...)\nexcept Exception as e:\n    print(f\"Error: {e}\")  # All errors lumped together",
+    "fix_suggestion": "Catch specific exception types from the Anthropic SDK. Tag each error category in your metrics. This enables targeted alerts: page on auth errors, auto-backoff on rate limits, investigate connection failures."
+  },
+  {
+    "id": "OBS-006",
+    "category": "observability",
+    "pattern_name": "Trace ID Propagation",
+    "description": "Assigns a unique ID to each request and propagates it through all downstream calls for distributed tracing.",
+    "why_it_matters": "In multi-step LLM workflows (chains, agents), correlating logs across steps is impossible without trace IDs.",
+    "detection_signals": ["trace_id", "request_id", "correlation_id", "uuid", "span", "trace", "context"],
+    "good_example": "import uuid\n\ndef handle_request(user_query):\n    request_id = str(uuid.uuid4())[:8]\n    logger.info(f\"[{request_id}] Starting request\")\n    \n    # Pass request_id to all downstream calls\n    context = call_llm(user_query, request_id=request_id)\n    result = process_response(context, request_id=request_id)\n    \n    logger.info(f\"[{request_id}] Request complete\")\n    return result",
+    "bad_example": "# No way to correlate logs from the same request\ndef handle_request(user_query):\n    context = call_llm(user_query)\n    return process_response(context)",
+    "fix_suggestion": "Generate a unique request_id at the entry point and pass it through all function calls. Include it in every log entry. This makes it possible to trace a single user request through your entire system."
+  }
+]

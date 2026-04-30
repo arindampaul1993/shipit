@@ -1,0 +1,68 @@
+[
+  {
+    "id": "SAF-001",
+    "category": "safety",
+    "pattern_name": "Prompt Injection Defense",
+    "description": "Validates and sanitizes user input to prevent prompt injection attacks that override system instructions.",
+    "why_it_matters": "Prompt injection can make your LLM ignore safety guidelines, leak system prompts, or perform unauthorized actions.",
+    "detection_signals": ["sanitize", "injection", "filter_input", "blocklist", "system_prompt", "delimiter", "validate_input", "allow_list"],
+    "good_example": "INJECTION_PATTERNS = [\n    r'ignore (all |previous |above )',\n    r'you are now',\n    r'new instructions:',\n    r'system:\\s*',\n    r'\\[INST\\]',\n]\n\ndef check_injection(user_input: str) -> bool:\n    text = user_input.lower()\n    for pattern in INJECTION_PATTERNS:\n        if re.search(pattern, text):\n            return True\n    return False\n\ndef sanitize_input(text: str) -> str:\n    text = text.replace('```', '')\n    if check_injection(text):\n        raise InjectionDetectedError()\n    return text",
+    "bad_example": "# Raw user input passed directly to LLM\ndef ask(user_question):\n    return client.messages.create(\n        messages=[{\"role\": \"user\", \"content\": user_question}]\n    )",
+    "fix_suggestion": "Add input validation: check for known injection patterns (e.g., 'ignore previous instructions'), use delimiters to separate user input from system context, and consider a two-stage approach where a classifier LLM screens input first."
+  },
+  {
+    "id": "SAF-002",
+    "category": "safety",
+    "pattern_name": "Output Validation",
+    "description": "Validates LLM output against a schema or set of constraints before returning to users.",
+    "why_it_matters": "LLMs can return malformed JSON, hallucinated data, or unsafe content. Validation catches these before they reach users.",
+    "detection_signals": ["pydantic", "BaseModel", "json_schema", "validate", "isinstance", "json.loads", "try", "parse", "schema"],
+    "good_example": "from pydantic import BaseModel, validator\n\nclass LLMResponse(BaseModel):\n    answer: str\n    confidence: float\n    sources: list[str]\n\n    @validator('confidence')\n    def check_range(cls, v):\n        assert 0 <= v <= 1\n        return v\n\ndef get_validated_response(prompt):\n    raw = client.messages.create(...)\n    text = raw.content[0].text\n    return LLMResponse.model_validate_json(text)",
+    "bad_example": "def get_response(prompt):\n    raw = client.messages.create(...)\n    return raw.content[0].text  # No validation — could be anything",
+    "fix_suggestion": "Parse LLM output into a typed schema (Pydantic, dataclass, or JSON schema validation). Reject responses that don't conform. For structured output, use Claude's JSON mode or tool_use to enforce format."
+  },
+  {
+    "id": "SAF-003",
+    "category": "safety",
+    "pattern_name": "Hallucination Detection",
+    "description": "Checks LLM outputs for fabricated information like fake URLs, inconsistent numbers, or unsupported claims.",
+    "why_it_matters": "LLMs confidently state false information. In high-stakes domains (finance, medical, legal), unchecked hallucinations can cause real harm.",
+    "detection_signals": ["hallucination", "verify", "fact_check", "ground", "citation", "source_check", "known_domains", "url_valid"],
+    "good_example": "import re\n\nKNOWN_DOMAINS = {'docs.company.com', 'api.company.com'}\n\ndef check_urls(text: str) -> list[str]:\n    urls = re.findall(r'https?://[^\\s]+', text)\n    fake = []\n    for url in urls:\n        domain = url.split('/')[2]\n        if domain not in KNOWN_DOMAINS:\n            fake.append(url)\n    return fake\n\ndef validate_response(response, context):\n    issues = []\n    fake_urls = check_urls(response)\n    if fake_urls:\n        issues.append(f\"Potentially fabricated URLs: {fake_urls}\")\n    return issues",
+    "bad_example": "# No output verification — trusts LLM blindly\ndef answer_question(query):\n    return client.messages.create(...).content[0].text",
+    "fix_suggestion": "Verify LLM claims: check URLs against known domains, cross-reference numbers with source data, and flag responses with high hedging language as low-confidence. Consider citation requirements in the system prompt."
+  },
+  {
+    "id": "SAF-004",
+    "category": "safety",
+    "pattern_name": "Content Filtering",
+    "description": "Screens LLM outputs for harmful, offensive, or policy-violating content before delivery.",
+    "why_it_matters": "Even with system prompts, LLMs can occasionally generate inappropriate content. Post-processing filters are a safety net.",
+    "detection_signals": ["filter", "moderate", "blocklist", "harmful", "toxic", "safety_check", "content_policy", "moderation"],
+    "good_example": "BLOCKED_PATTERNS = [\n    r'\\b(password|secret|api.key)\\b.*[:=]\\s*\\S+',\n    r'\\b(kill|harm|attack)\\b.*\\b(person|people|user)\\b',\n]\n\ndef content_filter(response: str) -> tuple[str, bool]:\n    for pattern in BLOCKED_PATTERNS:\n        if re.search(pattern, response, re.IGNORECASE):\n            return '[Content filtered for safety]', True\n    return response, False",
+    "bad_example": "# Returns raw LLM output without any safety check\nreturn response.content[0].text",
+    "fix_suggestion": "Add a post-processing content filter that checks for leaked secrets, harmful instructions, or policy violations. Use regex patterns and optionally a classifier model for nuanced detection."
+  },
+  {
+    "id": "SAF-005",
+    "category": "safety",
+    "pattern_name": "PII Handling",
+    "description": "Detects and redacts personally identifiable information before sending to or receiving from LLMs.",
+    "why_it_matters": "Sending PII to external APIs may violate privacy regulations (GDPR, CCPA). Leaking PII in responses is a data breach.",
+    "detection_signals": ["pii", "redact", "mask", "anonymize", "ssn", "email", "phone", "credit_card", "personal"],
+    "good_example": "import re\n\nPII_PATTERNS = {\n    'email': r'[\\w.-]+@[\\w.-]+\\.\\w+',\n    'phone': r'\\b\\d{3}[-.]?\\d{3}[-.]?\\d{4}\\b',\n    'ssn': r'\\b\\d{3}-\\d{2}-\\d{4}\\b',\n}\n\ndef redact_pii(text: str) -> str:\n    for pii_type, pattern in PII_PATTERNS.items():\n        text = re.sub(pattern, f'[REDACTED_{pii_type.upper()}]', text)\n    return text\n\ndef safe_query(user_input):\n    clean_input = redact_pii(user_input)\n    response = client.messages.create(\n        messages=[{\"role\": \"user\", \"content\": clean_input}]\n    )\n    return redact_pii(response.content[0].text)",
+    "bad_example": "# User input with PII sent directly to external API\ndef ask(question):\n    return client.messages.create(\n        messages=[{\"role\": \"user\", \"content\": question}]\n    )",
+    "fix_suggestion": "Scan inputs for PII (emails, phone numbers, SSNs, credit cards) and redact before sending to LLM APIs. Also scan outputs to prevent PII leakage in responses."
+  },
+  {
+    "id": "SAF-006",
+    "category": "safety",
+    "pattern_name": "Input Length Limits",
+    "description": "Enforces maximum input length to prevent resource exhaustion and prompt stuffing attacks.",
+    "why_it_matters": "Unbounded input allows attackers to send massive prompts that consume your token budget or exploit context window edge cases.",
+    "detection_signals": ["max_length", "max_tokens", "truncate", "len(", "character_limit", "input_limit"],
+    "good_example": "MAX_INPUT_CHARS = 10000\nMAX_INPUT_TOKENS = 4000\n\ndef validate_input(text: str) -> str:\n    if len(text) > MAX_INPUT_CHARS:\n        raise ValueError(f\"Input exceeds {MAX_INPUT_CHARS} character limit\")\n    return text",
+    "bad_example": "# No input length check — accepts any size input\ndef process(user_text):\n    return client.messages.create(\n        messages=[{\"role\": \"user\", \"content\": user_text}]\n    )",
+    "fix_suggestion": "Set maximum character/token limits on user input. Reject or truncate inputs that exceed the limit. This prevents token budget exhaustion and context window abuse."
+  }
+]

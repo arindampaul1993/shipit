@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ShipIt — Production AI Readiness Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-mono">
+    <div class="max-w-4xl mx-auto px-4 py-8">
+        <!-- Header -->
+        <header class="mb-8 border-b border-gray-800 pb-6">
+            <h1 class="text-3xl font-bold text-green-400">$ shipit <span class="text-gray-500">--scan</span></h1>
+            <p class="text-gray-400 mt-2">Production AI Readiness Scanner — paste your LLM code, get a production scorecard.</p>
+        </header>
+
+        <!-- Input Section -->
+        <section id="input-section" class="mb-8">
+            <div class="flex items-center gap-4 mb-3">
+                <label class="text-sm text-gray-400">Language:</label>
+                <select id="language" class="bg-gray-900 border border-gray-700 text-gray-200 text-sm rounded px-3 py-1 focus:border-green-500 focus:outline-none">
+                    <option value="python">Python</option>
+                    <option value="typescript">TypeScript</option>
+                    <option value="javascript">JavaScript</option>
+                </select>
+            </div>
+            <textarea id="code-input" rows="14"
+                class="w-full bg-gray-900 border border-gray-700 rounded-lg p-4 text-sm text-gray-200 focus:border-green-500 focus:outline-none resize-y"
+                placeholder="# Paste your LLM integration code here...
+import anthropic
+
+client = anthropic.Anthropic()
+
+def ask(question):
+    response = client.messages.create(
+        model='claude-sonnet-4-20250514',
+        messages=[{'role': 'user', 'content': question}]
+    )
+    return response.content[0].text"></textarea>
+            <div class="flex justify-between items-center mt-3">
+                <span id="char-count" class="text-xs text-gray-500">0 / 15,000 chars</span>
+                <button id="scan-btn" onclick="scanCode()"
+                    class="bg-green-600 hover:bg-green-500 text-black font-bold px-6 py-2 rounded transition-colors">
+                    Scan Code
+                </button>
+            </div>
+        </section>
+
+        <!-- Loading -->
+        <div id="loading" class="hidden text-center py-12">
+            <div class="inline-block animate-spin w-8 h-8 border-2 border-green-400 border-t-transparent rounded-full"></div>
+            <p class="text-gray-400 mt-4">Analyzing code for production readiness...</p>
+        </div>
+
+        <!-- Results Section -->
+        <section id="results" class="hidden">
+            <!-- Overall Score -->
+            <div id="overall-card" class="bg-gray-900 border border-gray-700 rounded-lg p-6 mb-6">
+                <div class="flex justify-between items-center">
+                    <div>
+                        <h2 class="text-lg text-gray-400">Overall Score</h2>
+                        <div class="flex items-baseline gap-3 mt-1">
+                            <span id="overall-score" class="text-5xl font-bold"></span>
+                            <span class="text-gray-500">/ 100</span>
+                        </div>
+                    </div>
+                    <div id="grade-badge" class="text-4xl font-bold px-4 py-2 rounded border"></div>
+                </div>
+                <p id="grade-label" class="text-sm mt-3"></p>
+                <div class="flex gap-2 mt-2 text-xs text-gray-500">
+                    <span id="meta-time"></span>
+                    <span>·</span>
+                    <span id="meta-cached"></span>
+                    <span id="meta-degraded" class="text-yellow-500 hidden">· Static-only (API unavailable)</span>
+                </div>
+            </div>
+
+            <!-- Category Scores -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                <div class="category-card bg-gray-900 border border-gray-700 rounded-lg p-4" data-category="resilience">
+                    <h3 class="text-sm text-gray-400 mb-2">Resilience</h3>
+                    <div class="flex items-center gap-3">
+                        <div class="flex-1 h-3 bg-gray-800 rounded-full overflow-hidden">
+                            <div id="bar-resilience" class="h-full rounded-full transition-all duration-500"></div>
+                        </div>
+                        <span id="score-resilience" class="text-sm font-bold w-12 text-right"></span>
+                    </div>
+                </div>
+                <div class="category-card bg-gray-900 border border-gray-700 rounded-lg p-4" data-category="safety">
+                    <h3 class="text-sm text-gray-400 mb-2">Safety</h3>
+                    <div class="flex items-center gap-3">
+                        <div class="flex-1 h-3 bg-gray-800 rounded-full overflow-hidden">
+                            <div id="bar-safety" class="h-full rounded-full transition-all duration-500"></div>
+                        </div>
+                        <span id="score-safety" class="text-sm font-bold w-12 text-right"></span>
+                    </div>
+                </div>
+                <div class="category-card bg-gray-900 border border-gray-700 rounded-lg p-4" data-category="observability">
+                    <h3 class="text-sm text-gray-400 mb-2">Observability</h3>
+                    <div class="flex items-center gap-3">
+                        <div class="flex-1 h-3 bg-gray-800 rounded-full overflow-hidden">
+                            <div id="bar-observability" class="h-full rounded-full transition-all duration-500"></div>
+                        </div>
+                        <span id="score-observability" class="text-sm font-bold w-12 text-right"></span>
+                    </div>
+                </div>
+                <div class="category-card bg-gray-900 border border-gray-700 rounded-lg p-4" data-category="cost_control">
+                    <h3 class="text-sm text-gray-400 mb-2">Cost Control</h3>
+                    <div class="flex items-center gap-3">
+                        <div class="flex-1 h-3 bg-gray-800 rounded-full overflow-hidden">
+                            <div id="bar-cost_control" class="h-full rounded-full transition-all duration-500"></div>
+                        </div>
+                        <span id="score-cost_control" class="text-sm font-bold w-12 text-right"></span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Findings -->
+            <div id="findings" class="bg-gray-900 border border-gray-700 rounded-lg p-6">
+                <h2 class="text-lg text-gray-300 mb-4">Findings</h2>
+                <div id="findings-list"></div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="mt-12 pt-6 border-t border-gray-800 text-center text-sm text-gray-500">
+            <a href="/metrics" class="text-green-400 hover:text-green-300 mr-4">View Metrics</a>
+            <a href="https://github.com/arindampaul1993/shipit" class="text-gray-400 hover:text-gray-300">GitHub</a>
+            <p class="mt-2">Built with Claude API · Practices what it preaches</p>
+        </footer>
+    </div>
+    <script src="/app.js"></script>
+</body>
+</html>
