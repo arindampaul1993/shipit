@@ -17,7 +17,6 @@ from .budget import budget
 from .logging import log_event
 from .metrics_store import metrics
 
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
 
 ANALYSIS_PROMPT = """You are a production readiness auditor for LLM integrations. Analyze the following {language} code and score it.
@@ -69,7 +68,10 @@ def _build_rag_context(code):
 
 def _call_gemini(prompt):
     def _do_call():
-        url = f"{GEMINI_URL}?key={GEMINI_API_KEY}"
+        api_key = os.environ.get("GEMINI_API_KEY", "")
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEY not set")
+        url = f"{GEMINI_URL}?key={api_key}"
         payload = json.dumps({
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.1}

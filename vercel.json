@@ -1,21 +1,16 @@
 {
   "version": 2,
-  "builds": [
+  "rewrites": [
+    { "source": "/metrics", "destination": "/public/metrics.html" }
+  ],
+  "headers": [
     {
-      "src": "api/*.py",
-      "use": "@vercel/python"
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET, POST, OPTIONS" },
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type" }
+      ]
     }
-  ],
-  "routes": [
-    { "src": "/api/(.*)", "dest": "/api/$1" },
-    { "src": "/metrics", "dest": "/public/metrics.html" },
-    { "src": "/(.+\\..+)", "dest": "/public/$1" },
-    { "src": "/", "dest": "/public/index.html" }
-  ],
-  "functions": {
-    "api/*.py": {
-      "maxDuration": 30,
-      "memory": 256
-    }
-  }
+  ]
 }
