@@ -3,10 +3,10 @@ import sys
 import json
 import time
 import uuid
+import urllib.request
+import urllib.error
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-import anthropic
 
 from .patterns import static_score, detect_patterns
 from .rubric import RUBRIC, get_grade
@@ -17,7 +17,8 @@ from .budget import budget
 from .logging import log_event
 from .metrics_store import metrics
 
-client = anthropic.Anthropic()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
 
 ANALYSIS_PROMPT = """You are a production readiness auditor for LLM integrations. Analyze the following {language} code and score it.
 
@@ -66,13 +67,21 @@ def _build_rag_context(code):
     return "\n".join(lines)
 
 
-def _call_claude(prompt):
+def _call_gemini(prompt):
     def _do_call():
-        return client.messages.create(
-            model="claude-haiku-4-5-20251001",
-            max_tokens=2048,
-            messages=[{"role": "user", "content": prompt}],
-        )
+        url = f"{GEMINI_URL}?key={GEMINI_API_KEY}"
+        payload = json.dumps({
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": 2048, "temperature": 0.1}
+        }).encode()
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read())
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        token_count = data.get("usageMetadata", {})
+        input_tokens = token_count.get("promptTokenCount", len(prompt) // 4)
+        output_tokens = token_count.get("candidatesTokenCount", len(text) // 4)
+        return {"text": text, "input_tokens": input_tokens, "output_tokens": output_tokens}
     return call_with_retry(_do_call, max_retries=2, base_delay=1.0)
 
 
@@ -110,12 +119,12 @@ def analyze(code, language="python"):
     if can_call and circuit_breaker.can_call():
         rag_context = _build_rag_context(code)
         prompt = ANALYSIS_PROMPT.format(language=language, code=code[:6000], rag_context=rag_context)
-        response = _call_claude(prompt)
+        response = _call_gemini(prompt)
         if response:
-            budget.record(response.usage.input_tokens + response.usage.output_tokens)
-            metrics.record_tokens(response.usage.input_tokens + response.usage.output_tokens)
-            text = response.content[0].text
-            llm_result = _parse_llm_response(text)
+            total_tokens = response["input_tokens"] + response["output_tokens"]
+            budget.record(total_tokens)
+            metrics.record_tokens(total_tokens)
+            llm_result = _parse_llm_response(response["text"])
 
     result = _merge_results(static, llm_result)
     latency_ms = (time.perf_counter() - start) * 1000

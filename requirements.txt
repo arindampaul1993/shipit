@@ -1,1 +1,1 @@
-anthropic>=0.40.0
+# No external dependencies — uses only Python stdlib + Gemini REST API via urllib

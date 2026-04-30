@@ -48,7 +48,7 @@ npm i -g vercel
 vercel --prod
 ```
 
-Requires: Anthropic API key (`ANTHROPIC_API_KEY` environment variable)
+Requires: Google Gemini API key (`GEMINI_API_KEY` environment variable)
 
 ## Local Development
 
@@ -57,7 +57,7 @@ Requires: Anthropic API key (`ANTHROPIC_API_KEY` environment variable)
 pip install -r requirements.txt
 
 # Set API key
-export ANTHROPIC_API_KEY="your-key"
+export GEMINI_API_KEY="your-key"
 
 # Run locally with Vercel CLI
 vercel dev
@@ -78,5 +78,5 @@ public/           → Frontend (dark-themed terminal UI)
 
 - **Backend**: Python serverless functions on Vercel
 - **Frontend**: Vanilla JS + Tailwind CSS (no build step)
-- **AI**: Claude Haiku (claude-haiku-4-5-20251001) via Anthropic SDK
+- **AI**: Google Gemini Flash via REST API (zero dependencies)
 - **RAG**: In-process BM25 over 24 pattern documents (no vector DB needed)
