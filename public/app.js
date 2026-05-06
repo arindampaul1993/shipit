@@ -3,14 +3,40 @@ const charCount = document.getElementById('char-count');
 const scanBtn = document.getElementById('scan-btn');
 const loading = document.getElementById('loading');
 const results = document.getElementById('results');
+const emptyWarning = document.getElementById('empty-warning');
 
 codeInput.addEventListener('input', () => {
     charCount.textContent = `${codeInput.value.length.toLocaleString()} / 15,000 chars`;
+    if (codeInput.value.trim()) emptyWarning.classList.add('hidden');
 });
+
+function loadExample() {
+    codeInput.value = `import anthropic
+
+client = anthropic.Anthropic()
+
+def ask(question):
+    response = client.messages.create(
+        model="claude-sonnet-4-20250514",
+        max_tokens=4096,
+        messages=[{"role": "user", "content": question}]
+    )
+    return response.content[0].text
+
+def main():
+    answer = ask("What is the capital of France?")
+    print(answer)
+`;
+    charCount.textContent = `${codeInput.value.length.toLocaleString()} / 15,000 chars`;
+    emptyWarning.classList.add('hidden');
+}
 
 async function scanCode() {
     const code = codeInput.value.trim();
-    if (!code) return;
+    if (!code) {
+        emptyWarning.classList.remove('hidden');
+        return;
+    }
 
     const language = document.getElementById('language').value;
 

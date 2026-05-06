@@ -39,12 +39,16 @@ def ask(question):
     )
     return response.content[0].text"></textarea>
             <div class="flex justify-between items-center mt-3">
-                <span id="char-count" class="text-xs text-gray-500">0 / 15,000 chars</span>
+                <div class="flex items-center gap-3">
+                    <span id="char-count" class="text-xs text-gray-500">0 / 15,000 chars</span>
+                    <button onclick="loadExample()" class="text-xs text-green-400 hover:text-green-300 underline">Load example</button>
+                </div>
                 <button id="scan-btn" onclick="scanCode()"
                     class="bg-green-600 hover:bg-green-500 text-black font-bold px-6 py-2 rounded transition-colors">
                     Scan Code
                 </button>
             </div>
+            <p id="empty-warning" class="text-red-400 text-xs mt-2 hidden">Paste some code above first.</p>
         </section>
 
         <!-- Loading -->
